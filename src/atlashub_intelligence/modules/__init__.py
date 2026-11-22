@@ -1,1 +1,9 @@
-__all__: list[str] = ["actions", "agent", "forecasting", "knowledge", "speaker_risk", "voice"]
+__all__: list[str] = [
+    "actions",
+    "agent",
+    "evals",
+    "forecasting",
+    "knowledge",
+    "speaker_risk",
+    "voice",
+]
