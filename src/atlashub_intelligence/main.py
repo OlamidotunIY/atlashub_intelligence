@@ -14,6 +14,8 @@ from atlashub_intelligence.modules.knowledge.infrastructure.elasticsearch import
 )
 from atlashub_intelligence.modules.knowledge.infrastructure.seed import seed_verified_knowledge
 from atlashub_intelligence.modules.knowledge.presentation import knowledge_router
+from atlashub_intelligence.modules.speaker_risk.presentation import speaker_risk_router
+from atlashub_intelligence.modules.voice.presentation import voice_router
 from atlashub_intelligence.shared.infrastructure.config import Settings, get_settings
 from atlashub_intelligence.shared.infrastructure.logging import configure_logging, get_logger
 from atlashub_intelligence.shared.infrastructure.security import RedisReplayStore
@@ -94,6 +96,8 @@ def create_app(settings: Settings | None = None, *, connect_infra: bool = True) 
     v1_router.include_router(knowledge_router)
     v1_router.include_router(actions_router)
     v1_router.include_router(forecasting_router)
+    v1_router.include_router(speaker_risk_router)
+    v1_router.include_router(voice_router)
     application.include_router(v1_router)
     return application
 

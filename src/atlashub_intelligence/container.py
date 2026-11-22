@@ -76,6 +76,35 @@ from atlashub_intelligence.modules.knowledge.infrastructure.elasticsearch import
 from atlashub_intelligence.modules.knowledge.infrastructure.embeddings import (
     DeterministicHashEmbedding,
 )
+from atlashub_intelligence.modules.speaker_risk.application.use_cases import (
+    EnrollVoiceProfileUseCase,
+    EvaluateSpeakerRiskUseCase,
+    RevokeVoiceProfileUseCase,
+)
+from atlashub_intelligence.modules.speaker_risk.domain.policies import SpeakerRiskPolicy
+from atlashub_intelligence.modules.speaker_risk.domain.ports import (
+    SpeakerSignalExtractorPort,
+    VoiceProfileStorePort,
+)
+from atlashub_intelligence.modules.speaker_risk.infrastructure.adapters import (
+    DeterministicAcousticSignalExtractor,
+)
+from atlashub_intelligence.modules.speaker_risk.infrastructure.persistence import (
+    InMemoryEncryptedVoiceProfileStore,
+)
+from atlashub_intelligence.modules.voice.application.use_cases import (
+    RunVoiceTurnUseCase,
+    StreamVoiceSessionUseCase,
+)
+from atlashub_intelligence.modules.voice.domain.policies import VoiceAudioValidator
+from atlashub_intelligence.modules.voice.domain.ports import (
+    SpeechToTextPort,
+    TextToSpeechPort,
+)
+from atlashub_intelligence.modules.voice.infrastructure.providers import (
+    build_stt_provider,
+    build_tts_provider,
+)
 from atlashub_intelligence.shared.infrastructure.clients import JavaToolGatewayClient
 from atlashub_intelligence.shared.infrastructure.config import Settings
 from atlashub_intelligence.shared.infrastructure.llm import TieredLLMRouter, build_llm_router
@@ -119,6 +148,15 @@ class AppContainer:
     evaluate_model_drift: EvaluateModelDriftUseCase
     run_agent_turn: RunAgentTurnUseCase
     stream_agent_turn: StreamAgentTurnUseCase
+    voice_profile_store: VoiceProfileStorePort
+    speaker_signal_extractor: SpeakerSignalExtractorPort
+    enroll_voice_profile: EnrollVoiceProfileUseCase
+    evaluate_speaker_risk: EvaluateSpeakerRiskUseCase
+    revoke_voice_profile: RevokeVoiceProfileUseCase
+    stt_provider: SpeechToTextPort
+    tts_provider: TextToSpeechPort
+    run_voice_turn: RunVoiceTurnUseCase
+    stream_voice_session: StreamVoiceSessionUseCase
     redis_client: Redis | None = None
     es_client: AsyncElasticsearch | None = None
 
@@ -228,6 +266,43 @@ class AppContainer:
         )
         stream_agent_turn = StreamAgentTurnUseCase(run_turn_use_case=run_agent_turn)
 
+        voice_profile_store: VoiceProfileStorePort = InMemoryEncryptedVoiceProfileStore(
+            encryption_secret=settings.ai_principal_context_secret.get_secret_value()
+        )
+        speaker_signal_extractor: SpeakerSignalExtractorPort = (
+            DeterministicAcousticSignalExtractor()
+        )
+        speaker_risk_policy = SpeakerRiskPolicy()
+        enroll_voice_profile = EnrollVoiceProfileUseCase(
+            store=voice_profile_store,
+            extractor=speaker_signal_extractor,
+            policy=speaker_risk_policy,
+        )
+        evaluate_speaker_risk = EvaluateSpeakerRiskUseCase(
+            store=voice_profile_store,
+            extractor=speaker_signal_extractor,
+            policy=speaker_risk_policy,
+        )
+        revoke_voice_profile = RevokeVoiceProfileUseCase(store=voice_profile_store)
+
+        stt_provider = build_stt_provider(settings)
+        tts_provider = build_tts_provider(settings)
+        audio_validator = VoiceAudioValidator()
+        run_voice_turn = RunVoiceTurnUseCase(
+            stt_provider=stt_provider,
+            tts_provider=tts_provider,
+            run_agent_turn=run_agent_turn,
+            speaker_risk_evaluator=evaluate_speaker_risk,
+            audio_validator=audio_validator,
+        )
+        stream_voice_session = StreamVoiceSessionUseCase(
+            stt_provider=stt_provider,
+            tts_provider=tts_provider,
+            stream_agent_turn=stream_agent_turn,
+            speaker_risk_evaluator=evaluate_speaker_risk,
+            audio_validator=audio_validator,
+        )
+
         return cls(
             settings=settings,
             service_auth=service_auth,
@@ -257,6 +332,15 @@ class AppContainer:
             evaluate_model_drift=evaluate_model_drift,
             run_agent_turn=run_agent_turn,
             stream_agent_turn=stream_agent_turn,
+            voice_profile_store=voice_profile_store,
+            speaker_signal_extractor=speaker_signal_extractor,
+            enroll_voice_profile=enroll_voice_profile,
+            evaluate_speaker_risk=evaluate_speaker_risk,
+            revoke_voice_profile=revoke_voice_profile,
+            stt_provider=stt_provider,
+            tts_provider=tts_provider,
+            run_voice_turn=run_voice_turn,
+            stream_voice_session=stream_voice_session,
         )
 
     def swap_knowledge_store(self, store: KnowledgeStorePort) -> None:
@@ -295,3 +379,15 @@ class AppContainer:
             action_proposer=self.action_proposer,
         )
         self.stream_agent_turn = StreamAgentTurnUseCase(run_turn_use_case=self.run_agent_turn)
+        self.run_voice_turn = RunVoiceTurnUseCase(
+            stt_provider=self.stt_provider,
+            tts_provider=self.tts_provider,
+            run_agent_turn=self.run_agent_turn,
+            speaker_risk_evaluator=self.evaluate_speaker_risk,
+        )
+        self.stream_voice_session = StreamVoiceSessionUseCase(
+            stt_provider=self.stt_provider,
+            tts_provider=self.tts_provider,
+            stream_agent_turn=self.stream_agent_turn,
+            speaker_risk_evaluator=self.evaluate_speaker_risk,
+        )
