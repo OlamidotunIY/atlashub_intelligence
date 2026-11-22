@@ -1,0 +1,58 @@
+services:
+  atlashub-intelligence:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: atlashub-intelligence
+    ports:
+      - "8001:8001"
+    environment:
+      APP_ENV: development
+      APP_PORT: "8001"
+      LOG_LEVEL: INFO
+      LOG_JSON: "true"
+      REDIS_URL: redis://redis:6379/0
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      ATLASHUB_BACKEND_GRPC_TARGET: host.docker.internal:9090
+      ATLASHUB_BACKEND_INTERNAL_URL: http://host.docker.internal:8080
+      ALLOW_MOCK_LLM: "${ALLOW_MOCK_LLM:-true}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      AI_SERVICE_AUTH_SECRET: "${AI_SERVICE_AUTH_SECRET:-dev-service-auth-secret-please-rotate-32ch}"
+      AI_SERVICE_HMAC_SECRET: "${AI_SERVICE_HMAC_SECRET:-dev-service-hmac-secret-please-rotate-32ch}"
+      AI_PRINCIPAL_CONTEXT_SECRET: "${AI_PRINCIPAL_CONTEXT_SECRET:-dev-principal-context-secret-rotate-32ch}"
+    depends_on:
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: atlashub-intelligence-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.2
+    container_name: atlashub-intelligence-es
+    ports:
+      - "9200:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
