@@ -10,7 +10,8 @@ class IntentClassifier:
     _ATLAS_HELP_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.compile(
             r"\b(what\s+is\s+atlashub|how\s+do\s+i\s+use\s+atlashub|"
-            r"how\s+does\s+atlashub\s+work|what\s+can\s+you\s+do|"
+            r"how\s+does\s+atlashub\b|how\s+is\s+(?!my\b).*\bevaluated\s+in\s+atlashub|"
+            r"what\s+can\s+you\s+do|"
             r"getting\s+started|create\s+(an\s+)?organization|select\s+(an\s+)?organization|"
             r"switch\s+organization|onboarding|help\s+with\s+atlashub)\b",
             re.IGNORECASE,
@@ -20,7 +21,7 @@ class IntentClassifier:
     _PROFIT_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.compile(
             r"\b(profit(ability)?|gross\s+margin|net\s+margin|margin\s+drop|cogs|"
-            r"cost\s+of\s+goods|expense\s+spike|operating\s+cost|losing\s+money|"
+            r"cost\s+of\s+goods|expense\s+spike|operating\s+(cost|expenses?)|losing\s+money|"
             r"why\s+did\s+profit)\b",
             re.IGNORECASE,
         ),
@@ -29,6 +30,7 @@ class IntentClassifier:
     _RESTOCK_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.compile(
             r"\b(restock|reorder|low\s+stock|out\s+of\s+stock|stockout|replenish|"
+            r"adjust[\s_]stock|stock\s+adjustment|"
             r"inventory\s+shortage|safety\s+stock|purchase\s+order|reorder\s+point|"
             r"what\s+should\s+i\s+order)\b",
             re.IGNORECASE,
@@ -38,6 +40,7 @@ class IntentClassifier:
     _OUTLET_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.compile(
             r"\b(outlets?|branch(es)?|store\s+performance|location\s+performance|"
+            r"(top|best|worst|bottom)\s+(performing\s+)?store|"
             r"compare\s+outlets|top\s+outlet|worst\s+outlet|underperforming\s+store|"
             r"best\s+performing\s+branch)\b",
             re.IGNORECASE,
@@ -48,7 +51,7 @@ class IntentClassifier:
         re.compile(
             r"\b(financing\s+readiness|loan\s+eligibility|eligible\s+for\s+(a\s+)?loan|"
             r"credit\s+readiness|credit\s+score|credit\s+limit|working\s+capital|"
-            r"qualify\s+for\s+financing|apply\s+for\s+(a\s+)?loan)\b",
+            r"financing\s+credit|qualify\s+for\s+financing|apply\s+for\s+(a\s+)?(loan|financing))\b",
             re.IGNORECASE,
         ),
     )
