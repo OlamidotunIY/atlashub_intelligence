@@ -35,6 +35,27 @@ from atlashub_intelligence.modules.agent.infrastructure.context import BackendCo
 from atlashub_intelligence.modules.agent.infrastructure.memory import RollingConversationSummarizer
 from atlashub_intelligence.modules.agent.infrastructure.prompts import AtlasPromptBuilder
 from atlashub_intelligence.modules.agent.infrastructure.tools import BackendToolRegistry
+from atlashub_intelligence.modules.forecasting.application.use_cases import (
+    DetectBehaviourAnomalyUseCase,
+    DetectBusinessTrendUseCase,
+    EvaluateModelDriftUseCase,
+    PredictFinancingRiskUseCase,
+    RunDemandForecastUseCase,
+)
+from atlashub_intelligence.modules.forecasting.domain.policies import (
+    FeatureSchemaValidator,
+    ModelDriftPolicy,
+)
+from atlashub_intelligence.modules.forecasting.domain.ports import (
+    ForecastingEnginePort,
+    ForecastModelRegistryPort,
+)
+from atlashub_intelligence.modules.forecasting.infrastructure.engines import (
+    StatisticalForecastingEngine,
+)
+from atlashub_intelligence.modules.forecasting.infrastructure.registry import (
+    InMemoryForecastModelRegistry,
+)
 from atlashub_intelligence.modules.knowledge.application.use_cases import (
     AgentKnowledgeRetrieverAdapter,
     DeleteKnowledgeDocumentUseCase,
@@ -89,6 +110,13 @@ class AppContainer:
     execute_approved_action: ExecuteApprovedActionUseCase
     list_action_proposals: ListActionProposalsUseCase
     action_proposer: AgentActionProposerAdapter
+    forecast_model_registry: ForecastModelRegistryPort
+    forecasting_engine: ForecastingEnginePort
+    run_demand_forecast: RunDemandForecastUseCase
+    detect_business_trend: DetectBusinessTrendUseCase
+    detect_behaviour_anomaly: DetectBehaviourAnomalyUseCase
+    predict_financing_risk: PredictFinancingRiskUseCase
+    evaluate_model_drift: EvaluateModelDriftUseCase
     run_agent_turn: RunAgentTurnUseCase
     stream_agent_turn: StreamAgentTurnUseCase
     redis_client: Redis | None = None
@@ -149,6 +177,34 @@ class AppContainer:
         list_action_proposals = ListActionProposalsUseCase(store=action_store)
         action_proposer = AgentActionProposerAdapter(propose_use_case=propose_action)
 
+        forecast_model_registry: ForecastModelRegistryPort = InMemoryForecastModelRegistry()
+        forecasting_engine: ForecastingEnginePort = StatisticalForecastingEngine()
+        schema_validator = FeatureSchemaValidator()
+        run_demand_forecast = RunDemandForecastUseCase(
+            registry=forecast_model_registry,
+            engine=forecasting_engine,
+            validator=schema_validator,
+        )
+        detect_business_trend = DetectBusinessTrendUseCase(
+            registry=forecast_model_registry,
+            engine=forecasting_engine,
+            validator=schema_validator,
+        )
+        detect_behaviour_anomaly = DetectBehaviourAnomalyUseCase(
+            registry=forecast_model_registry,
+            engine=forecasting_engine,
+            validator=schema_validator,
+        )
+        predict_financing_risk = PredictFinancingRiskUseCase(
+            registry=forecast_model_registry,
+            engine=forecasting_engine,
+            validator=schema_validator,
+        )
+        evaluate_model_drift = EvaluateModelDriftUseCase(
+            registry=forecast_model_registry,
+            drift_policy=ModelDriftPolicy(),
+        )
+
         context_builder = BackendContextBuilder(backend_client=backend_client)
         tool_registry = BackendToolRegistry(
             backend_client=backend_client,
@@ -192,6 +248,13 @@ class AppContainer:
             execute_approved_action=execute_approved_action,
             list_action_proposals=list_action_proposals,
             action_proposer=action_proposer,
+            forecast_model_registry=forecast_model_registry,
+            forecasting_engine=forecasting_engine,
+            run_demand_forecast=run_demand_forecast,
+            detect_business_trend=detect_business_trend,
+            detect_behaviour_anomaly=detect_behaviour_anomaly,
+            predict_financing_risk=predict_financing_risk,
+            evaluate_model_drift=evaluate_model_drift,
             run_agent_turn=run_agent_turn,
             stream_agent_turn=stream_agent_turn,
         )

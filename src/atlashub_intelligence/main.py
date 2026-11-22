@@ -8,6 +8,7 @@ from redis.asyncio import Redis
 from atlashub_intelligence.container import AppContainer
 from atlashub_intelligence.modules.actions.presentation import actions_router
 from atlashub_intelligence.modules.agent.presentation import agent_router
+from atlashub_intelligence.modules.forecasting.presentation import forecasting_router
 from atlashub_intelligence.modules.knowledge.infrastructure.elasticsearch import (
     ElasticsearchKnowledgeStore,
 )
@@ -92,6 +93,7 @@ def create_app(settings: Settings | None = None, *, connect_infra: bool = True) 
     v1_router.include_router(agent_router)
     v1_router.include_router(knowledge_router)
     v1_router.include_router(actions_router)
+    v1_router.include_router(forecasting_router)
     application.include_router(v1_router)
     return application
 
