@@ -1,0 +1,234 @@
+from dataclasses import dataclass
+
+from elasticsearch import AsyncElasticsearch
+from redis.asyncio import Redis
+
+from atlashub_intelligence.modules.actions.application.use_cases import (
+    AgentActionProposerAdapter,
+    ApproveActionProposalUseCase,
+    ExecuteApprovedActionUseCase,
+    ListActionProposalsUseCase,
+    ProposeActionUseCase,
+    RejectActionProposalUseCase,
+)
+from atlashub_intelligence.modules.actions.domain.policies import (
+    ActionRiskPolicy,
+    ApprovalGatePolicy,
+    DryRunPreviewBuilder,
+)
+from atlashub_intelligence.modules.actions.domain.ports import ActionProposalStorePort
+from atlashub_intelligence.modules.actions.infrastructure.persistence import (
+    InMemoryActionProposalStore,
+)
+from atlashub_intelligence.modules.agent.application.use_cases import (
+    RunAgentTurnUseCase,
+    StreamAgentTurnUseCase,
+)
+from atlashub_intelligence.modules.agent.domain.policies import (
+    ArgumentSanitizer,
+    EvidenceGroundingPolicy,
+    IntentClassifier,
+    PromptDifficultyEvaluator,
+    ToolArgumentValidator,
+)
+from atlashub_intelligence.modules.agent.infrastructure.context import BackendContextBuilder
+from atlashub_intelligence.modules.agent.infrastructure.memory import RollingConversationSummarizer
+from atlashub_intelligence.modules.agent.infrastructure.prompts import AtlasPromptBuilder
+from atlashub_intelligence.modules.agent.infrastructure.tools import BackendToolRegistry
+from atlashub_intelligence.modules.knowledge.application.use_cases import (
+    AgentKnowledgeRetrieverAdapter,
+    DeleteKnowledgeDocumentUseCase,
+    IngestKnowledgeDocumentUseCase,
+    RetrieveKnowledgeContextUseCase,
+)
+from atlashub_intelligence.modules.knowledge.domain.policies import (
+    KnowledgeInjectionGuard,
+    MarkdownKnowledgeChunker,
+)
+from atlashub_intelligence.modules.knowledge.domain.ports import (
+    EmbeddingPort,
+    KnowledgeStorePort,
+)
+from atlashub_intelligence.modules.knowledge.infrastructure.elasticsearch import (
+    InMemoryKnowledgeStore,
+)
+from atlashub_intelligence.modules.knowledge.infrastructure.embeddings import (
+    DeterministicHashEmbedding,
+)
+from atlashub_intelligence.shared.infrastructure.clients import JavaToolGatewayClient
+from atlashub_intelligence.shared.infrastructure.config import Settings
+from atlashub_intelligence.shared.infrastructure.llm import TieredLLMRouter, build_llm_router
+from atlashub_intelligence.shared.infrastructure.observability import MetricsCollector
+from atlashub_intelligence.shared.infrastructure.security import (
+    InMemoryReplayStore,
+    PrincipalContextVerifier,
+    ServiceAuthManager,
+)
+
+
+@dataclass
+class AppContainer:
+    """Top-level composition root wiring shared infrastructure ports and capability modules."""
+
+    settings: Settings
+    service_auth: ServiceAuthManager
+    principal_context_verifier: PrincipalContextVerifier
+    llm_router: TieredLLMRouter
+    backend_client: JavaToolGatewayClient
+    metrics: MetricsCollector
+    knowledge_embedder: EmbeddingPort
+    knowledge_store: KnowledgeStorePort
+    ingest_knowledge_document: IngestKnowledgeDocumentUseCase
+    retrieve_knowledge_context: RetrieveKnowledgeContextUseCase
+    delete_knowledge_document: DeleteKnowledgeDocumentUseCase
+    knowledge_retriever: AgentKnowledgeRetrieverAdapter
+    action_store: ActionProposalStorePort
+    propose_action: ProposeActionUseCase
+    approve_action_proposal: ApproveActionProposalUseCase
+    reject_action_proposal: RejectActionProposalUseCase
+    execute_approved_action: ExecuteApprovedActionUseCase
+    list_action_proposals: ListActionProposalsUseCase
+    action_proposer: AgentActionProposerAdapter
+    run_agent_turn: RunAgentTurnUseCase
+    stream_agent_turn: StreamAgentTurnUseCase
+    redis_client: Redis | None = None
+    es_client: AsyncElasticsearch | None = None
+
+    @classmethod
+    def build(cls, settings: Settings) -> "AppContainer":
+        service_auth = ServiceAuthManager(settings, replay_store=InMemoryReplayStore())
+        principal_context_verifier = PrincipalContextVerifier(settings)
+        llm_router = build_llm_router(settings)
+        backend_client = JavaToolGatewayClient(settings=settings, auth_manager=service_auth)
+        metrics = MetricsCollector()
+
+        knowledge_embedder: EmbeddingPort = DeterministicHashEmbedding(dims=256)
+        knowledge_store: KnowledgeStorePort = InMemoryKnowledgeStore()
+        chunker = MarkdownKnowledgeChunker()
+        injection_guard = KnowledgeInjectionGuard()
+
+        ingest_knowledge_document = IngestKnowledgeDocumentUseCase(
+            store=knowledge_store,
+            embedder=knowledge_embedder,
+            chunker=chunker,
+        )
+        retrieve_knowledge_context = RetrieveKnowledgeContextUseCase(
+            store=knowledge_store,
+            embedder=knowledge_embedder,
+            injection_guard=injection_guard,
+        )
+        delete_knowledge_document = DeleteKnowledgeDocumentUseCase(store=knowledge_store)
+        knowledge_retriever = AgentKnowledgeRetrieverAdapter(
+            retrieve_use_case=retrieve_knowledge_context,
+            injection_guard=injection_guard,
+        )
+
+        action_store: ActionProposalStorePort = InMemoryActionProposalStore()
+        gate_policy = ApprovalGatePolicy()
+        propose_action = ProposeActionUseCase(
+            store=action_store,
+            risk_policy=ActionRiskPolicy(),
+            preview_builder=DryRunPreviewBuilder(),
+            sanitizer=ArgumentSanitizer(),
+            validator=ToolArgumentValidator(),
+        )
+        execute_approved_action = ExecuteApprovedActionUseCase(
+            store=action_store,
+            backend_client=backend_client,
+            gate_policy=gate_policy,
+        )
+        approve_action_proposal = ApproveActionProposalUseCase(
+            store=action_store,
+            execute_use_case=execute_approved_action,
+            gate_policy=gate_policy,
+        )
+        reject_action_proposal = RejectActionProposalUseCase(
+            store=action_store,
+            gate_policy=gate_policy,
+        )
+        list_action_proposals = ListActionProposalsUseCase(store=action_store)
+        action_proposer = AgentActionProposerAdapter(propose_use_case=propose_action)
+
+        context_builder = BackendContextBuilder(backend_client=backend_client)
+        tool_registry = BackendToolRegistry(
+            backend_client=backend_client,
+            sanitizer=ArgumentSanitizer(),
+            validator=ToolArgumentValidator(),
+        )
+        prompt_builder = AtlasPromptBuilder()
+        summarizer = RollingConversationSummarizer()
+
+        run_agent_turn = RunAgentTurnUseCase(
+            llm_router=llm_router,
+            context_builder=context_builder,
+            tool_registry=tool_registry,
+            prompt_builder=prompt_builder,
+            summarizer=summarizer,
+            intent_classifier=IntentClassifier(),
+            difficulty_evaluator=PromptDifficultyEvaluator(),
+            grounding_policy=EvidenceGroundingPolicy(),
+            knowledge_retriever=knowledge_retriever,
+            action_proposer=action_proposer,
+        )
+        stream_agent_turn = StreamAgentTurnUseCase(run_turn_use_case=run_agent_turn)
+
+        return cls(
+            settings=settings,
+            service_auth=service_auth,
+            principal_context_verifier=principal_context_verifier,
+            llm_router=llm_router,
+            backend_client=backend_client,
+            metrics=metrics,
+            knowledge_embedder=knowledge_embedder,
+            knowledge_store=knowledge_store,
+            ingest_knowledge_document=ingest_knowledge_document,
+            retrieve_knowledge_context=retrieve_knowledge_context,
+            delete_knowledge_document=delete_knowledge_document,
+            knowledge_retriever=knowledge_retriever,
+            action_store=action_store,
+            propose_action=propose_action,
+            approve_action_proposal=approve_action_proposal,
+            reject_action_proposal=reject_action_proposal,
+            execute_approved_action=execute_approved_action,
+            list_action_proposals=list_action_proposals,
+            action_proposer=action_proposer,
+            run_agent_turn=run_agent_turn,
+            stream_agent_turn=stream_agent_turn,
+        )
+
+    def swap_knowledge_store(self, store: KnowledgeStorePort) -> None:
+        """Rebinds the active knowledge store across all knowledge and agent use cases."""
+        injection_guard = KnowledgeInjectionGuard()
+        self.knowledge_store = store
+        self.ingest_knowledge_document = IngestKnowledgeDocumentUseCase(
+            store=store,
+            embedder=self.knowledge_embedder,
+            chunker=MarkdownKnowledgeChunker(),
+        )
+        self.retrieve_knowledge_context = RetrieveKnowledgeContextUseCase(
+            store=store,
+            embedder=self.knowledge_embedder,
+            injection_guard=injection_guard,
+        )
+        self.delete_knowledge_document = DeleteKnowledgeDocumentUseCase(store=store)
+        self.knowledge_retriever = AgentKnowledgeRetrieverAdapter(
+            retrieve_use_case=self.retrieve_knowledge_context,
+            injection_guard=injection_guard,
+        )
+        self.run_agent_turn = RunAgentTurnUseCase(
+            llm_router=self.llm_router,
+            context_builder=BackendContextBuilder(backend_client=self.backend_client),
+            tool_registry=BackendToolRegistry(
+                backend_client=self.backend_client,
+                sanitizer=ArgumentSanitizer(),
+                validator=ToolArgumentValidator(),
+            ),
+            prompt_builder=AtlasPromptBuilder(),
+            summarizer=RollingConversationSummarizer(),
+            intent_classifier=IntentClassifier(),
+            difficulty_evaluator=PromptDifficultyEvaluator(),
+            grounding_policy=EvidenceGroundingPolicy(),
+            knowledge_retriever=self.knowledge_retriever,
+            action_proposer=self.action_proposer,
+        )
+        self.stream_agent_turn = StreamAgentTurnUseCase(run_turn_use_case=self.run_agent_turn)
